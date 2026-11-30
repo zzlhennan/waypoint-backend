@@ -46,14 +46,14 @@ src/main/java/com/zzl/waypointbackend/
 ├── feignclient/               # 外部服务调用层（高德 API，Feign 声明式客户端；dto/ 放高德响应结构）
 │
 ├── along/                     # 业务域：沿途 POI 推荐（按 controller/service/dto/vo/mapper 垂直分包）
-│   ├── controller/            #   AlongController（GET /along）
+│   ├── controller/            #   AlongController（GET /along/search）+ SuggestController（/suggest/poi + /suggest/district）
 │   ├── service/               #   AlongService（impl/ 放实现类）
 │   ├── dto/                   #   AlongQuery、PoiCandidate（算法内部对象）
-│   ├── vo/                    #   AlongResponse、PoiItem
+│   ├── vo/                    #   AlongResponse、PoiItem、PoiSuggestResponse、DistrictSuggestResponse
 │   └── mapper/                #   数据访问层（MVP 暂无表，package-info 占位；未来接库后归各业务域自己）
 │
 ├── category/                  # 业务域：分类字典
-│   ├── controller/            #   CategoryController（GET /along/categories）
+│   ├── controller/            #   CategoryController（GET /category/list?dictType=poi_category）
 │   └── vo/                    #   CategoriesResponse（只暴露 label，types 不下发）
 │
 └── utils/                     # 工具类
