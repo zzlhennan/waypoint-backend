@@ -85,6 +85,8 @@ src/main/java/com/zzl/waypointbackend/
 5. `docs/05-前端页面设计.md` —— HTML 单文件页面详细设计（下一期任务）
 6. `docs/Attachment01-绕路距离算法.md` —— DetourCalculator 数学原理（按需查阅）
 7. `docs/Attachment02-高德POI分类与编码（中英文）_V1.06_20230208.xlsx` —— 官方类型编码表（按需查阅）
+8. `docs/Attachment03-路径规划2.0.md` —— newroute 官方文档 + **公交返回 segments 实测结构树**（transit 实现前必读，按需查阅）
+9. `docs/Attachment04-搜索POI2.0.md` —— newpoisearch 官方文档（text/around/polygon/detail，按需查阅）
 
 ## 7. 当前进度与下一步
 
@@ -101,7 +103,7 @@ src/main/java/com/zzl/waypointbackend/
 - 默认选中驾车
 - 地名/城市联想（`/suggest/poi` + `/suggest/district`，后端代理高德 inputtips + district v3）
 
-**下一期（待启动）**：等开发者本人连续用几天，收集反馈再迭代；或启动 Flutter 移动端。
+**下一期（待启动）**：按 `docs/07-优化迭代v2.md` 实现 4 项优化（level 中文化、地名 district 拼接、公交方式 transit + 出发时间）。公交采样逻辑已实测验证（见 `Attachment03-路径规划2.0.md` 实测结构树），无需再猜。
 
 整体路线（顺序固定；每一步都先走第 3 节讨论流程，我说开始才写）：
 1. ~~`AmapProperties` / `AlongProperties`（读配置 + fail-fast）~~ ✅

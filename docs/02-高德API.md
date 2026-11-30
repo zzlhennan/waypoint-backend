@@ -6,18 +6,29 @@
 
 ---
 
+## 附件索引（官方完整文档）
+
+| 附件 | 内容 | 官方链接 |
+|---|---|---|
+| `Attachment03-路径规划2.0.md` | newroute：driving/walking/bicycling/electrobike/transit 全参数表 | https://lbs.amap.com/api/webservice/guide/api/newroute |
+| `Attachment04-搜索POI2.0.md` | newpoisearch：place/text/around/polygon/detail 全参数表 | https://lbs.amap.com/api/webservice/guide/api-advanced/newpoisearch |
+
+> 本文档只记"我们怎么用"；字段全表查附件，别凭印象。
+
+---
+
 ## 0. 接口速查（先看这个）
 
 | 用途 | 接口 | 端点 |
 |---|---|---|
 | 起点/终点定位（地名→坐标） | 关键字搜索 POI 2.0 | `v5/place/text` |
-| A→B 路径坐标串 | 路径规划 2.0（按 mode 选） | `v5/direction/{driving\|walking\|bicycling}` |
+| A→B 路径坐标串 | 路径规划 2.0（按 mode 选） | `v5/direction/{driving\|walking\|bicycling\|transit}` |
 | 采样点附近搜「咖啡」 | POI 周边搜索 2.0 | `v5/place/around` |
 | 地名联想（起点/终点输入框） | 输入提示 | `v3/assistant/inputtips` |
 | 城市联想（城市输入框） | 行政区划查询 | `v3/config/district` |
 
 > 定位**不要用 geocode**（对地名简称报 30001）。
-> ⚠️ **路径要坐标串必须传 `show_fields=polyline`**（默认 steps 不返回坐标）。
+> ⚠️ **路径要坐标串必须传 `show_fields=polyline`**（默认 steps 不返回坐标）——公交 transit 例外：公交采样直接取站点 `departure_stop/arrival_stop/via_stops[].location`（基础返回，不需要 show_fields），结构见 `Attachment03-路径规划2.0.md` 实测结构树。
 
 ---
 
