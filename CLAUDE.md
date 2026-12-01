@@ -74,7 +74,7 @@ src/main/java/com/zzl/waypointbackend/
 - 数据传输：入参 / 内部用 `dto`，返回给调用方用 `vo`
 - 业务错误抛 `BizException`，配合全局异常处理返回统一错误结构（400/404/502）
 - 候选 POI 必须按 id **去重**（采样圈重叠会重复）；`distanceToRouteMeters` 由 DetourCalculator 自算（≠高德 distance）；欧氏近似须先做**经纬度→米换算**（含 cos纬度）
-- MVP 串行调高德，接受 5-10s，不提前上并发
+- ~~MVP 串行调高德，接受 5-10s，不提前上并发~~：v3 已授权 3 并发采集（见 08 文档），带主动节流 sleep 150ms 卡单 key 3 QPS 限内
 
 ## 6. 开工前必读（先读后写）
 
@@ -103,7 +103,9 @@ src/main/java/com/zzl/waypointbackend/
 - 默认选中驾车
 - 地名/城市联想（`/suggest/poi` + `/suggest/district`，后端代理高德 inputtips + district v3）
 
-**下一期（待启动）**：按 `docs/07-优化迭代v2.md` 实现 4 项优化（level 中文化、地名 district 拼接、公交方式 transit + 出发时间）。公交采样逻辑已实测验证（见 `Attachment03-路径规划2.0.md` 实测结构树），无需再猜。
+**优化迭代 v2 已交付（2026-11）**：level 中文化（DictUtils level_label）、地名 district 拼接、公交方式 transit（站点采样）+ 出发时间（仅公交生效）。
+
+**下一期（待启动）**：按 `docs/08-优化迭代v3.md` 实现 3 项优化（同名歧义父级市名 `adcode_to_city` 映射、bustimetag warnings 透传、并发采集+去重前置+距离附着）。
 
 整体路线（顺序固定；每一步都先走第 3 节讨论流程，我说开始才写）：
 1. ~~`AmapProperties` / `AlongProperties`（读配置 + fail-fast）~~ ✅
