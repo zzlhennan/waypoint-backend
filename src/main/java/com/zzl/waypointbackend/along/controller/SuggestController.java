@@ -6,6 +6,7 @@ import com.zzl.waypointbackend.common.exception.BizException;
 import com.zzl.waypointbackend.feignclient.AmapClient;
 import com.zzl.waypointbackend.feignclient.dto.AmapDistrictResponse;
 import com.zzl.waypointbackend.feignclient.dto.AmapInputtipsResponse;
+import com.zzl.waypointbackend.utils.dict.DictUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -52,7 +53,7 @@ public class SuggestController {
             for (AmapInputtipsResponse.Tip tip : resp.getTips()) {
                 if (tip.getName() == null || tip.getName().isBlank()) continue;
                 items.add(new PoiSuggestResponse.SuggestItem(
-                        tip.getName(), tip.getLocation(), tip.getAddress()));
+                        tip.getName(), tip.getLocation(), tip.getAddress(), tip.getDistrict()));
             }
         }
 
@@ -77,7 +78,9 @@ public class SuggestController {
         if (resp.getDistricts() != null) {
             for (AmapDistrictResponse.District d : resp.getDistricts()) {
                 if (d.getName() == null || d.getName().isBlank()) continue;
-                items.add(new DistrictSuggestResponse.DistrictItem(d.getName(), d.getLevel()));
+                // level 翻译成中文辅助小字（country/province/city/district/street → 国家/省份/城市/区县/街道）
+                String levelCn = DictUtils.getLabel(DictUtils.TYPE_LEVEL_LABEL, d.getLevel());
+                items.add(new DistrictSuggestResponse.DistrictItem(d.getName(), levelCn));
             }
         }
 

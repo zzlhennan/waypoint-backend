@@ -20,11 +20,14 @@ public class PoiSuggestResponse {
         private String location;
         /** 地址（辅助展示） */
         private String address;
+        /** 所属区县（如"东城区"，辅助展示） */
+        private String district;
 
-        public SuggestItem(String name, String location, String address) {
+        public SuggestItem(String name, String location, String address, String district) {
             this.name = name;
             this.location = location;
             this.address = address;
+            this.district = district;
         }
     }
 }

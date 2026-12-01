@@ -18,6 +18,9 @@ public final class DictUtils {
     /** 字典类型：沿途 POI 分类（label=分类名如「咖啡厅」，value=高德 typecode 前 4 位，如 "0505"） */
     public static final String TYPE_POI_CATEGORY = "poi_category";
 
+    /** 字典类型：行政区 level 中文化（value=高德 level 英文，label=中文辅助小字） */
+    public static final String TYPE_LEVEL_LABEL = "level_label";
+
     /** label → value 缓存；key: dictType，value: Map<label, value>（LinkedHashMap 保留注册顺序） */
     private static final Map<String, Map<String, String>> LABEL_TO_VALUE = new ConcurrentHashMap<>();
 
@@ -34,6 +37,16 @@ public final class DictUtils {
                 "茶艺",   "0506",
                 "加油站", "0101",
                 "便利店", "0602"
+        ));
+
+        // 行政区 level 中文化：value=高德 level 英文，label=中文辅助小字
+        // 注意：这里 value→label 方向，用 getLabel(dictType, value) 取中文
+        register(TYPE_LEVEL_LABEL, Map.of(
+                "国家", "country",
+                "省份", "province",
+                "城市", "city",
+                "区县", "district",
+                "街道", "street"
         ));
     }
 

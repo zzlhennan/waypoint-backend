@@ -442,8 +442,8 @@ function renderSuggestList(list, inputId, listEl) {
     const nameDiv = document.createElement('div');
     nameDiv.textContent = item.name;
     div.appendChild(nameDiv);
-    // 辅助信息：poi 显示 address，district 显示 level（省/市/区）
-    const sub = item.address || item.level || '';
+    // 辅助信息：poi 显示 address · district；district 显示 level（省/市/区）
+    const sub = item.level || [item.address, item.district].filter(Boolean).join(' · ') || '';
     if (sub) {
       const addrDiv = document.createElement('div');
       addrDiv.className = 'addr';
