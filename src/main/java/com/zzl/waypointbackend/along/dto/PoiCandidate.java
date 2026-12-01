@@ -22,6 +22,8 @@ public class PoiCandidate {
     private String secondaryType;
     private String adname;
 
-    /** 由 DetourCalculator 算出：到主路折线的最近直线距离（米） */
+    /** 由 DetourCalculator 算出：到主路折线的最近直线距离（米）；驾车/骑行/步行用 */
     private double distanceToRouteMeters;
+    /** 高德 around 返回：到采样站点的直线距离（米）；公交模式专用 */
+    private double distanceToStopMeters;
 }

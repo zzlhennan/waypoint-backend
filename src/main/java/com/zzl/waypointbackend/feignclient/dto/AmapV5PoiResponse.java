@@ -39,6 +39,8 @@ public class AmapV5PoiResponse {
         /** POI 类型编码（如 "050501"）；用于二级分类聚合（取前 4 位） */
         private String typecode;
         private String adname;
+        /** around 专用：POI 到采样点的直线距离（米）；transit 模式下当"到站点距离"用 */
+        private String distance;
 
         /** 需 show_fields=business 才返回；tel 在嵌套 business 对象里 */
         private Business business;

@@ -11,6 +11,7 @@ import com.zzl.waypointbackend.config.AlongProperties;
 import com.zzl.waypointbackend.feignclient.AmapClient;
 import com.zzl.waypointbackend.feignclient.dto.AmapV5PoiResponse;
 import com.zzl.waypointbackend.feignclient.dto.AmapV5RouteResponse;
+import com.zzl.waypointbackend.feignclient.dto.AmapV5TransitResponse;
 import com.zzl.waypointbackend.utils.DetourCalculator;
 import com.zzl.waypointbackend.utils.dict.DictUtils;
 import lombok.RequiredArgsConstructor;
@@ -46,14 +47,18 @@ public class AlongServiceImpl implements AlongService {
         Point start = locate(query.getStart(), query.getCity(), "起点");
         Point end = locate(query.getEnd(), query.getCity(), "终点");
 
-        // ② 路线规划（按 mode 选接口）→ 折线；strategy 仅 driving 生效，其他 mode 忽略
-        List<Point> route = routeByMode(mode, start, end, query.getStrategy());
-        if (route.size() < 2) {
-            throw BizException.upstream("路线规划返回为空，请稍后重试");
+        // ②③ 路线规划 + 采样：transit 用公交站点当采样点，其他方式沿折线等距采样
+        List<Point> samples;
+        List<Point> route = null;
+        if ("transit".equals(mode)) {
+            samples = extractTransitStops(start, end, query);
+        } else {
+            route = routeByMode(mode, start, end, query.getStrategy());
+            if (route.size() < 2) {
+                throw BizException.upstream("路线规划返回为空，请稍后重试");
+            }
+            samples = DetourCalculator.sampleRoute(route, alongProperties.sampleIntervalMeters());
         }
-
-        // ③ 沿折线采样（起点 + 每 sample-interval 中间点 + 终点）
-        List<Point> samples = DetourCalculator.sampleRoute(route, alongProperties.sampleIntervalMeters());
 
         // ④ 每个采样点按初始半径搜 POI；④.1 按 id 去重
         // category（分类名）经 DictUtils 翻译成 types 编码；查不到为 null → 纯 keyword 模糊搜
@@ -74,14 +79,19 @@ public class AlongServiceImpl implements AlongService {
             }
         }
 
-        // ⑤ 算每个候选到折线的最近距离
-        for (PoiCandidate c : candidates.values()) {
-            c.setDistanceToRouteMeters(DetourCalculator.minDistanceMeters(parsePoint(c.getLocation()), route));
+        // ⑤ 算每个候选"到路线的距离"：transit 用 around 返回的"到站点距离"，其他用 DetourCalculator 算折线距离
+        boolean isTransit = "transit".equals(mode);
+        if (!isTransit) {
+            for (PoiCandidate c : candidates.values()) {
+                c.setDistanceToRouteMeters(DetourCalculator.minDistanceMeters(parsePoint(c.getLocation()), route));
+            }
         }
+        // transit 模式：distanceToStopMeters 已在 collectAround 里从 poi.distance 存好
 
-        // ⑥ 硬过滤：离主路超 maxDetourMeters 丢弃
+        // ⑥ 硬过滤：transit 不过滤（around 已按 radius 限定范围），其他按"到折线距离"过滤
         List<PoiCandidate> filtered = candidates.values().stream()
-                .filter(c -> c.getDistanceToRouteMeters() <= alongProperties.maxDetourMeters())
+                .filter(c -> isTransit
+                        || c.getDistanceToRouteMeters() <= alongProperties.maxDetourMeters())
                 .toList();
 
         if (filtered.isEmpty()) {
@@ -102,8 +112,11 @@ public class AlongServiceImpl implements AlongService {
         }
 
         // ⑧ 按距离升序；topN 为 null（前端选"全部"）时不截取
+        // 排序：transit 按"到站点距离"升序，其他按"到折线距离"升序
         List<PoiCandidate> sorted = filtered.stream()
-                .sorted((a, b) -> Double.compare(a.getDistanceToRouteMeters(), b.getDistanceToRouteMeters()))
+                .sorted((a, b) -> isTransit
+                        ? Double.compare(a.getDistanceToStopMeters(), b.getDistanceToStopMeters())
+                        : Double.compare(a.getDistanceToRouteMeters(), b.getDistanceToRouteMeters()))
                 .toList();
         List<PoiCandidate> topList = topN > 0 ? sorted.stream().limit(topN).toList() : sorted;
 
@@ -172,6 +185,77 @@ public class AlongServiceImpl implements AlongService {
         return resp.getRoutePoints();
     }
 
+    /**
+     * 公交模式：从高德公交方案提取站点坐标作为采样点。
+     *
+     * <p>只取 transits[0]（第一个推荐方案），遍历 segments[].bus.buslines[]，
+     * 收集 departure_stop / arrival_stop / via_stops 的坐标，按站点名去重（换乘站只搜一次）。
+     *
+     * @param query 含 citycode（必填）、date/time（可选）
+     */
+    private List<Point> extractTransitStops(Point start, Point end, AlongQuery query) {
+        if (query.getCitycode() == null || query.getCitycode().isBlank()) {
+            throw BizException.badRequest("公交方式需要 citycode，请先在城市联想弹窗中选中城市");
+        }
+        // time 格式转换：前端 "08:30" → 高德 "8-30"
+        String timeAmap = convertTime(query.getTime());
+        AmapV5TransitResponse resp = amapClient.transit(
+                toAmapLocation(start), toAmapLocation(end),
+                query.getCitycode(), query.getCitycode(),   // 同城：city1=city2
+                query.getDate(), timeAmap);
+        if (isFailure(resp)) {
+            throw BizException.upstream("公交路线规划失败，请稍后重试");
+        }
+        if (resp.getRoute() == null
+                || resp.getRoute().getTransits() == null
+                || resp.getRoute().getTransits().isEmpty()) {
+            throw BizException.notFound("未找到公交路线，请换个起点/终点");
+        }
+
+        // 按站点名去重收集坐标
+        Map<String, Point> stopMap = new LinkedHashMap<>();
+        AmapV5TransitResponse.Transit transit = resp.getRoute().getTransits().get(0);
+        if (transit.getSegments() == null) {
+            return List.of();
+        }
+        for (AmapV5TransitResponse.Segment seg : transit.getSegments()) {
+            if (seg.getBus() == null || seg.getBus().getBuslines() == null) continue;
+            for (AmapV5TransitResponse.BusLine line : seg.getBus().getBuslines()) {
+                addStop(stopMap, line.getDeparture_stop());
+                addStop(stopMap, line.getArrival_stop());
+                if (line.getVia_stops() != null) {
+                    for (AmapV5TransitResponse.Stop via : line.getVia_stops()) {
+                        addStop(stopMap, via);
+                    }
+                }
+            }
+        }
+        return new ArrayList<>(stopMap.values());
+    }
+
+    /** 把公交站点加入采样点 map（按站名去重） */
+    private void addStop(Map<String, Point> map, AmapV5TransitResponse.Stop stop) {
+        if (stop == null || stop.getName() == null || stop.getLocation() == null) return;
+        String[] xy = stop.getLocation().split(",");
+        if (xy.length != 2) return;
+        map.putIfAbsent(stop.getName(),
+                new Point(Double.parseDouble(xy[0].trim()), Double.parseDouble(xy[1].trim())));
+    }
+
+    /** 前端时间格式 "08:30" → 高德 "8-30"；空或格式不符返回 null */
+    private String convertTime(String time) {
+        if (time == null || time.isBlank()) return null;
+        String[] parts = time.split(":");
+        if (parts.length != 2) return null;
+        try {
+            int h = Integer.parseInt(parts[0].trim());
+            int m = Integer.parseInt(parts[1].trim());
+            return h + "-" + m;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     /** ④ 单个采样点周边搜，结果按 id 并入候选 map（去重）；types 为 null 时不加分类过滤 */
     private void collectAround(Point sample, String keyword, String types, int radius,
                                Map<String, PoiCandidate> candidates) {
@@ -199,6 +283,13 @@ public class AlongServiceImpl implements AlongService {
             c.setTypecode(p.getTypecode());
             c.setAdname(p.getAdname());
             c.setTel(p.getBusiness() != null ? p.getBusiness().getTel() : null);
+            // around 返回的 POI 到采样点的直线距离（米），公交模式当"到站点距离"用
+            if (p.getDistance() != null && !p.getDistance().isBlank()) {
+                try {
+                    c.setDistanceToStopMeters(Double.parseDouble(p.getDistance()));
+                } catch (NumberFormatException ignored) {
+                }
+            }
             candidates.putIfAbsent(p.getId(), c);
         }
     }
@@ -220,7 +311,9 @@ public class AlongServiceImpl implements AlongService {
             item.setName(c.getName());
             item.setAddress(c.getAddress());
             // 算法内部用 double 保证排序精度，对外取整成"米"，避免 12.273972520623792 这种长尾
-            item.setDistanceToRouteMeters(Math.round(c.getDistanceToRouteMeters()));
+            // transit 模式下用"到站点距离"，其他用"到折线距离"
+            double dist = "transit".equals(mode) ? c.getDistanceToStopMeters() : c.getDistanceToRouteMeters();
+            item.setDistanceToRouteMeters(Math.round(dist));
             item.setLocation(c.getLocation());
             item.setTel(c.getTel());
             item.setType(c.getType());
@@ -250,6 +343,10 @@ public class AlongServiceImpl implements AlongService {
     }
 
     private static boolean isFailure(AmapV5RouteResponse resp) {
+        return resp == null || !"1".equals(resp.getStatus());
+    }
+
+    private static boolean isFailure(AmapV5TransitResponse resp) {
         return resp == null || !"1".equals(resp.getStatus());
     }
 

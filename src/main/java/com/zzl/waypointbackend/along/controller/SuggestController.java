@@ -80,7 +80,7 @@ public class SuggestController {
                 if (d.getName() == null || d.getName().isBlank()) continue;
                 // level 翻译成中文辅助小字（country/province/city/district/street → 国家/省份/城市/区县/街道）
                 String levelCn = DictUtils.getLabel(DictUtils.TYPE_LEVEL_LABEL, d.getLevel());
-                items.add(new DistrictSuggestResponse.DistrictItem(d.getName(), levelCn));
+                items.add(new DistrictSuggestResponse.DistrictItem(d.getName(), levelCn, d.getCitycode()));
             }
         }
 

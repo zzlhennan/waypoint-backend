@@ -4,6 +4,7 @@ import com.zzl.waypointbackend.feignclient.dto.AmapDistrictResponse;
 import com.zzl.waypointbackend.feignclient.dto.AmapInputtipsResponse;
 import com.zzl.waypointbackend.feignclient.dto.AmapV5PoiResponse;
 import com.zzl.waypointbackend.feignclient.dto.AmapV5RouteResponse;
+import com.zzl.waypointbackend.feignclient.dto.AmapV5TransitResponse;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -68,6 +69,22 @@ public interface AmapClient {
     AmapV5RouteResponse bicycling(@RequestParam("origin") String origin,
                                  @RequestParam("destination") String destination,
                                  @RequestParam("show_fields") String showFields);
+
+    /**
+     * 公交路线规划 v5（mode=transit）。结构与 driving/walking 完全不同。
+     *
+     * @param city1   起点城市 citycode（必填，如 010）
+     * @param city2   终点城市 citycode（必填，同城同值）
+     * @param date    出发日期（可选，yyyy-MM-dd）
+     * @param time    出发时间（可选，H-mm，如 "8-30"）
+     */
+    @GetMapping("/v5/direction/transit/integrated")
+    AmapV5TransitResponse transit(@RequestParam("origin") String origin,
+                                   @RequestParam("destination") String destination,
+                                   @RequestParam("city1") String city1,
+                                   @RequestParam("city2") String city2,
+                                   @RequestParam(value = "date", required = false) String date,
+                                   @RequestParam(value = "time", required = false) String time);
 
     /**
      * POI 周边搜索 2.0（采样点搜 POI）。

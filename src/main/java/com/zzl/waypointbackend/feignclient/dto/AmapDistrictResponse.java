@@ -30,5 +30,7 @@ public class AmapDistrictResponse {
         private String level;
         /** "经度,纬度"（城市中心点） */
         private String center;
+        /** 城市电话区号（如北京 010），公交接口 city1/city2 必填 */
+        private String citycode;
     }
 }

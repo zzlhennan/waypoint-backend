@@ -25,9 +25,18 @@ public class AlongQuery {
     @NotBlank(message = "keyword 不能为空")
     private String keyword;
 
-    /** 交通方式：driving / walking / bicycling；不传默认 driving */
-    @Pattern(regexp = "driving|walking|bicycling", message = "mode 只能是 driving/walking/bicycling")
+    /** 交通方式：driving / walking / bicycling / transit；不传默认 driving */
+    @Pattern(regexp = "driving|walking|bicycling|transit", message = "mode 只能是 driving/walking/bicycling/transit")
     private String mode;
+
+    /** 出发日期（仅 transit 生效，yyyy-MM-dd，如"2026-11-28"）；其他方式忽略 */   
+    private String date;
+
+    /** 出发时间（仅 transit 生效，前端 HH:mm，后端转 H-mm，如"08:30" → "8-30"）；其他方式忽略 */
+    private String time;
+
+    /** 城市 citycode（仅 transit 必填，从城市联想弹窗带回，如 010）；其他方式忽略 */
+    private String citycode;
 
     /**
      * 返回数量上限；不传用配置 along.top-n（默认 3）。

@@ -16,12 +16,15 @@ public class DistrictSuggestResponse {
     public static class DistrictItem {
         /** 城市名（填入输入框用，如"北京市"） */
         private String name;
-        /** 层级：province / city / district（辅助展示，告诉用户这是省还是市） */
+        /** 层级中文（辅助展示，如"城市"） */
         private String level;
+        /** 城市电话区号（如 010），公交接口必填，前端选中后带回 */
+        private String citycode;
 
-        public DistrictItem(String name, String level) {
+        public DistrictItem(String name, String level, String citycode) {
             this.name = name;
             this.level = level;
+            this.citycode = citycode;
         }
     }
 }

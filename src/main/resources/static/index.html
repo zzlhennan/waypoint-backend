@@ -112,6 +112,7 @@
   <label><input type="radio" name="mode" value="driving"> 驾车</label>
   <label><input type="radio" name="mode" value="bicycling"> 骑行</label>
   <label><input type="radio" name="mode" value="walking"> 步行</label>
+  <label><input type="radio" name="mode" value="transit"> 公交</label>
 
   <span class="group-label" style="margin-left:16px">数量</span>
   <select id="topN">
@@ -120,6 +121,14 @@
     <option value="10">10</option>
     <option value="0" selected>全部</option>
   </select>
+</div>
+
+<!-- 出发时间（仅公交生效） -->
+<div class="row">
+  <span class="group-label">出发时间</span>
+  <input type="date" id="date" style="height:36px;padding:0 8px;border:1px solid #ccc;border-radius:8px">
+  <input type="time" id="time" style="height:36px;padding:0 8px;border:1px solid #ccc;border-radius:8px">
+  <span style="font-size:12px;color:#999">仅公交生效</span>
 </div>
 
 <button id="searchBtn">开始搜索</button>
@@ -131,7 +140,9 @@
 
 <script>
 // ── localStorage 字段（统一 waypoint. 前缀） ──
-const LS_KEYS = ['city', 'start', 'end', 'keyword', 'mode', 'topN', 'category'];
+const LS_KEYS = ['city', 'start', 'end', 'keyword', 'mode', 'topN', 'category', 'date', 'time'];
+// citycode 单独存（公交接口必填，从城市联想弹窗带回）
+let citycode = localStorage.getItem('waypoint.citycode') || '';
 
 // 距离文案阈值（米）：0-100 顺路 / 101-200 稍绕 / 201-500 绕远了 / >500 太远
 function ratingOf(meters) {
@@ -251,8 +262,18 @@ async function doSearch() {
 
   // 后端永远返回全集（topN=0），前端本地过滤 + 分页
   const params = new URLSearchParams({ city, start, end, keyword });
-  params.set('mode', document.querySelector('input[name=mode]:checked').value);
+  const mode = document.querySelector('input[name=mode]:checked').value;
+  params.set('mode', mode);
   params.set('topN', '0');
+
+  // 公交方式才传 date/time/citycode（其他方式后端忽略）
+  if (mode === 'transit') {
+    const date = document.getElementById('date').value;
+    const time = document.getElementById('time').value;
+    if (date) params.set('date', date);
+    if (time) params.set('time', time);
+    if (citycode) params.set('citycode', citycode);
+  }
 
   const btn = document.getElementById('searchBtn');
   btn.disabled = true;
@@ -450,6 +471,8 @@ function renderSuggestList(list, inputId, listEl) {
       addrDiv.textContent = sub;
       div.appendChild(addrDiv);
     }
+    // 把 item 数据存到 div，chooseItem 时读出来
+    div.dataset.citycode = item.citycode || '';
     div.onmousedown = () => chooseItem(div, document.getElementById(inputId), listEl);
     listEl.appendChild(div);
   }
@@ -459,6 +482,11 @@ function renderSuggestList(list, inputId, listEl) {
 function chooseItem(itemEl, input, listEl) {
   // 取第一项（名称行）的文本
   input.value = itemEl.querySelector('div').textContent;
+  // 城市框选中时，把 citycode 存下来（公交接口必填）
+  if (input.id === 'city' && itemEl.dataset.citycode) {
+    citycode = itemEl.dataset.citycode;
+    localStorage.setItem('waypoint.citycode', citycode);
+  }
   hideList(listEl);
 }
 
