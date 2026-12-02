@@ -154,6 +154,7 @@ function ratingOf(meters) {
 
 // ── 全局状态：后端返回的全集，前端本地过滤 + 分页 ──
 let ALL_RESULTS = [];        // 后端返回的全部候选（不受 topN 限制）
+let ALL_WARNINGS = [];        // 公交运营警告（仅 transit 模式可能有）
 let cachedCategories = null; // tab 缓存：响应 categories 为 null 时用旧缓存
 let currentCategory = '全部'; // 当前选中分类（label）
 let pendingCategory = null;   // 从 localStorage 读到、等 tab 渲染后高亮
@@ -289,6 +290,8 @@ async function doSearch() {
     if (resp.ok) {
       // 存全集
       ALL_RESULTS = data.result || [];
+      // 存公交运营警告（仅 transit 模式可能有）
+      ALL_WARNINGS = data.warnings || [];
       // categories 非 null → 更新 tab 缓存 + 渲染
       if (data.categories) {
         cachedCategories = data.categories;
@@ -327,6 +330,19 @@ function renderResult(list) {
   document.getElementById('resultTitle').style.display = 'block';
   const box = document.getElementById('result');
   box.innerHTML = '';
+
+  // 公交运营警告（黄色小字，逐条列）；空数组不渲染
+  if (ALL_WARNINGS && ALL_WARNINGS.length > 0) {
+    const wBox = document.createElement('div');
+    wBox.style.cssText = 'background:#fff8e1;border:1px solid #ffe082;border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:13px;color:#8d6e00';
+    for (const w of ALL_WARNINGS) {
+      const line = document.createElement('div');
+      line.style.marginBottom = '4px';
+      line.textContent = `⚠️ ${w.name}｜${w.bustimetaglabel}${w.bus_time_tips ? '：' + w.bus_time_tips : ''}`;
+      wBox.appendChild(line);
+    }
+    box.appendChild(wBox);
+  }
 
   for (const p of list) {
     const card = document.createElement('div');

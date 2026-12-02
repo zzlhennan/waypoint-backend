@@ -24,6 +24,9 @@ public final class DictUtils {
     /** 字典类型：adcode 前4位 → 地级市名（value=adcode 前4位，label=市名；查 city 用 getValue） */
     public static final String TYPE_ADCODE_TO_CITY = "adcode_to_city";
 
+    /** 字典类型：公交运营状态中文化（value=bustimetag 数字，label=中文；查 label 用 getValue） */
+    public static final String TYPE_BUSTIMETAG_LABEL = "bustimetag_label";
+
     /** label → value 缓存；key: dictType，value: Map<label, value>（LinkedHashMap 保留注册顺序） */
     private static final Map<String, Map<String, String>> LABEL_TO_VALUE = new ConcurrentHashMap<>();
 
@@ -55,6 +58,15 @@ public final class DictUtils {
         // adcode 前4位 → 地级市名（333 个地级单位，数据源 docs/Attachment05）
         // value=adcode 前4位，label=市名；查市名用 getValue(dictType, adcode前4位)
         register(TYPE_ADCODE_TO_CITY, buildAdcodeToCity());
+
+        // 公交运营状态：value=bustimetag 数字，label=中文；查中文用 getValue(dictType, tag)
+        register(TYPE_BUSTIMETAG_LABEL, Map.of(
+                "正常", "0",
+                "风险", "1",
+                "停运", "2",
+                "太早", "3",
+                "可能错过末班车", "4"
+        ));
     }
 
     /**

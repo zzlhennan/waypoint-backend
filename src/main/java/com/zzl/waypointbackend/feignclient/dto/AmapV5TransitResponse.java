@@ -62,12 +62,20 @@ public class AmapV5TransitResponse {
     @Data
     @JsonIgnoreProperties(ignoreUnknown = true)
     public static class BusLine {
+        /** 线路名（如"地铁2号线(光达--长沙火车西站)"） */
+        private String name;
+        /** 线路 id（用于 warnings 去重） */
+        private String id;
         /** 上车站 */
         private Stop departure_stop;
         /** 下车站 */
         private Stop arrival_stop;
         /** 途经站（via_num=0 时为空数组） */
         private List<Stop> via_stops;
+        /** 运营状态：0正常/1风险/2停运/3太早/4可能错过末班车（字符串数字） */
+        private String bustimetag;
+        /** 运营提示文案（如"不在运营时间内，芙蓉广场06:36发车"），可能为空串 */
+        private String bus_time_tips;
     }
 
     @Data

@@ -50,8 +50,11 @@ public class AlongServiceImpl implements AlongService {
         // ②③ 路线规划 + 采样：transit 用公交站点当采样点，其他方式沿折线等距采样
         List<Point> samples;
         List<Point> route = null;
+        List<AlongResponse.WarningItem> warnings = List.of();
         if ("transit".equals(mode)) {
-            samples = extractTransitStops(start, end, query);
+            TransitExtract extract = extractTransitStops(start, end, query);
+            samples = extract.stops();
+            warnings = extract.warnings();
         } else {
             route = routeByMode(mode, start, end, query.getStrategy());
             if (route.size() < 2) {
@@ -120,7 +123,7 @@ public class AlongServiceImpl implements AlongService {
                 .toList();
         List<PoiCandidate> topList = topN > 0 ? sorted.stream().limit(topN).toList() : sorted;
 
-        return buildResponse(query, mode, topList, categoryCounts);
+        return buildResponse(query, mode, topList, categoryCounts, warnings);
     }
 
     /**
@@ -186,14 +189,15 @@ public class AlongServiceImpl implements AlongService {
     }
 
     /**
-     * 公交模式：从高德公交方案提取站点坐标作为采样点。
+     * 公交模式：从高德公交方案提取站点坐标作为采样点，顺带收集运营警告。
      *
      * <p>只取 transits[0]（第一个推荐方案），遍历 segments[].bus.buslines[]，
      * 收集 departure_stop / arrival_stop / via_stops 的坐标，按站点名去重（换乘站只搜一次）。
+     * 同时收集 bustimetag≠0 且 bus_time_tips 非空的线路警告，按线路 id 去重。
      *
      * @param query 含 citycode（必填）、date/time（可选）
      */
-    private List<Point> extractTransitStops(Point start, Point end, AlongQuery query) {
+    private TransitExtract extractTransitStops(Point start, Point end, AlongQuery query) {
         if (query.getCitycode() == null || query.getCitycode().isBlank()) {
             throw BizException.badRequest("公交方式需要 citycode，请先在城市联想弹窗中选中城市");
         }
@@ -212,25 +216,47 @@ public class AlongServiceImpl implements AlongService {
             throw BizException.notFound("未找到公交路线，请换个起点/终点");
         }
 
-        // 按站点名去重收集坐标
+        // 按站点名去重收集坐标；按线路 id 去重收集警告
         Map<String, Point> stopMap = new LinkedHashMap<>();
+        Map<String, AlongResponse.WarningItem> warningMap = new LinkedHashMap<>();
         AmapV5TransitResponse.Transit transit = resp.getRoute().getTransits().get(0);
-        if (transit.getSegments() == null) {
-            return List.of();
-        }
-        for (AmapV5TransitResponse.Segment seg : transit.getSegments()) {
-            if (seg.getBus() == null || seg.getBus().getBuslines() == null) continue;
-            for (AmapV5TransitResponse.BusLine line : seg.getBus().getBuslines()) {
-                addStop(stopMap, line.getDeparture_stop());
-                addStop(stopMap, line.getArrival_stop());
-                if (line.getVia_stops() != null) {
-                    for (AmapV5TransitResponse.Stop via : line.getVia_stops()) {
-                        addStop(stopMap, via);
+        if (transit.getSegments() != null) {
+            for (AmapV5TransitResponse.Segment seg : transit.getSegments()) {
+                if (seg.getBus() == null || seg.getBus().getBuslines() == null) continue;
+                for (AmapV5TransitResponse.BusLine line : seg.getBus().getBuslines()) {
+                    addStop(stopMap, line.getDeparture_stop());
+                    addStop(stopMap, line.getArrival_stop());
+                    if (line.getVia_stops() != null) {
+                        for (AmapV5TransitResponse.Stop via : line.getVia_stops()) {
+                            addStop(stopMap, via);
+                        }
                     }
+                    collectWarning(warningMap, line);
                 }
             }
         }
-        return new ArrayList<>(stopMap.values());
+        return new TransitExtract(new ArrayList<>(stopMap.values()),
+                new ArrayList<>(warningMap.values()));
+    }
+
+    /**
+     * 收集线路运营警告：仅 bustimetag≠0 且 bus_time_tips 非空才收，按线路 id 去重。
+     */
+    private void collectWarning(Map<String, AlongResponse.WarningItem> map,
+                                AmapV5TransitResponse.BusLine line) {
+        String tag = line.getBustimetag();
+        String tips = line.getBus_time_tips();
+        if (tag == null || "0".equals(tag)) return;          // 正常不收
+        if (tips == null || tips.isBlank()) return;          // 没 tips 不收（避免空提示）
+        String lineId = line.getId() != null ? line.getId() : line.getName();
+        if (map.containsKey(lineId)) return;                 // 按 id 去重
+        // tag 是 value（"2"），要查 label（"停运"）→ 用 getLabel
+        String label = DictUtils.getLabel(DictUtils.TYPE_BUSTIMETAG_LABEL, tag);
+        map.put(lineId, new AlongResponse.WarningItem(line.getName(), label, tips));
+    }
+
+    /** extractTransitStops 的返回载体：采样站点 + 运营警告 */
+    private record TransitExtract(List<Point> stops, List<AlongResponse.WarningItem> warnings) {
     }
 
     /** 把公交站点加入采样点 map（按站名去重） */
@@ -295,7 +321,8 @@ public class AlongServiceImpl implements AlongService {
     }
 
     private AlongResponse buildResponse(AlongQuery query, String mode, List<PoiCandidate> candidates,
-                                        List<AlongResponse.CategoryCount> categoryCounts) {
+                                        List<AlongResponse.CategoryCount> categoryCounts,
+                                        List<AlongResponse.WarningItem> warnings) {
         AlongResponse resp = new AlongResponse();
         AlongResponse.Query q = new AlongResponse.Query();
         q.setCity(query.getCity());
@@ -323,6 +350,7 @@ public class AlongServiceImpl implements AlongService {
         }
         resp.setResult(items);
         resp.setCategories(categoryCounts);
+        resp.setWarnings(warnings);
         return resp;
     }
 

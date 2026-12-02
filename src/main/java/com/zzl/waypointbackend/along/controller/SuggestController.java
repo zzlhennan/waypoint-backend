@@ -43,7 +43,7 @@ public class SuggestController {
                                           @RequestParam(required = false) String city) {
         // city 非空时限定城市范围（v3 参数名 citylimit，无下划线）
         Boolean cityLimit = (city != null && !city.isBlank()) ? Boolean.TRUE : null;
-        AmapInputtipsResponse resp = amapClient.inputtips(keywords, "poi", city, cityLimit);
+        AmapInputtipsResponse resp = amapClient.inputtips(keywords, "all", city, cityLimit);
         if (resp == null || !"1".equals(resp.getStatus())) {
             throw BizException.upstream("地图服务暂时不可用");
         }
