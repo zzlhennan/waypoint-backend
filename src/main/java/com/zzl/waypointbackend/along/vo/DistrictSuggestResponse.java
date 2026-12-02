@@ -20,11 +20,14 @@ public class DistrictSuggestResponse {
         private String level;
         /** 城市电话区号（如 010），公交接口必填，前端选中后带回 */
         private String citycode;
+        /** 所属地级市名（仅 district/street 级附带，用于同名歧义消歧，如"北山乡 · 长沙市"） */
+        private String city;
 
-        public DistrictItem(String name, String level, String citycode) {
+        public DistrictItem(String name, String level, String citycode, String city) {
             this.name = name;
             this.level = level;
             this.citycode = citycode;
+            this.city = city;
         }
     }
 }

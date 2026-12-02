@@ -80,12 +80,30 @@ public class SuggestController {
                 if (d.getName() == null || d.getName().isBlank()) continue;
                 // level 翻译成中文辅助小字（country/province/city/district/street → 国家/省份/城市/区县/街道）
                 String levelCn = DictUtils.getLabel(DictUtils.TYPE_LEVEL_LABEL, d.getLevel());
-                items.add(new DistrictSuggestResponse.DistrictItem(d.getName(), levelCn, d.getCitycode()));
+                // 仅 district/street 级附带所属地级市名（消歧）；province/city 级不附带（避免自指）
+                String city = resolveParentCity(d);
+                items.add(new DistrictSuggestResponse.DistrictItem(d.getName(), levelCn, d.getCitycode(), city));
             }
         }
 
         DistrictSuggestResponse result = new DistrictSuggestResponse();
         result.setSuggestions(items);
         return result;
+    }
+
+    /**
+     * 仅 district/street 级候选，按 adcode 前 4 位查映射表得出所属地级市名。
+     * province/city 级返回 null（避免"长沙市 · 长沙市"自指）；查不到（省直辖）返回 null。
+     */
+    private String resolveParentCity(AmapDistrictResponse.District d) {
+        String level = d.getLevel();
+        if (!"district".equals(level) && !"street".equals(level)) {
+            return null;
+        }
+        String adcode = d.getAdcode();
+        if (adcode == null || adcode.length() < 4) {
+            return null;
+        }
+        return DictUtils.getValue(DictUtils.TYPE_ADCODE_TO_CITY, adcode.substring(0, 4));
     }
 }
