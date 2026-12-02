@@ -21,9 +21,13 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
- * AlongService 实现：串行调高德，按 PRD 7 步编排。MVP 不并发。
+ * AlongService 实现：并发采集（3 线程池打满免费版 3 QPS），去重前置 + 距离附着计算。
  */
 @Service
 @RequiredArgsConstructor
@@ -32,8 +36,12 @@ public class AlongServiceImpl implements AlongService {
     private static final String SHOW_FIELDS_POLYLINE = "polyline";
     private static final String SHOW_FIELDS_BUSINESS = "business";
 
+    /** 每个采集线程发 around 前的节流（ms）：把单 key 压到 ~2.8 QPS，避免触发 10021 */
+    private static final long COLLECT_THROTTLE_MS = 150;
+
     private final AmapClient amapClient;
     private final AlongProperties alongProperties;
+    private final ExecutorService collectExecutor;
 
     @Override
     public AlongResponse along(AlongQuery query) {
@@ -50,11 +58,12 @@ public class AlongServiceImpl implements AlongService {
         // ②③ 路线规划 + 采样：transit 用公交站点当采样点，其他方式沿折线等距采样
         List<Point> samples;
         List<Point> route = null;
-        List<AlongResponse.WarningItem> warnings = List.of();
+        // 从一开始就是可变 ArrayList，后面直接 add（避免 List.of() 不可变导致 add 抛异常）
+        List<AlongResponse.WarningItem> warnings = new ArrayList<>();
         if ("transit".equals(mode)) {
             TransitExtract extract = extractTransitStops(start, end, query);
             samples = extract.stops();
-            warnings = extract.warnings();
+            warnings.addAll(extract.warnings());
         } else {
             route = routeByMode(mode, start, end, query.getStrategy());
             if (route.size() < 2) {
@@ -63,33 +72,21 @@ public class AlongServiceImpl implements AlongService {
             samples = DetourCalculator.sampleRoute(route, alongProperties.sampleIntervalMeters());
         }
 
-        // ④ 每个采样点按初始半径搜 POI；④.1 按 id 去重
+        // ④ 并发采集：3 线程池打满 3 QPS。每个 POI 过 ConcurrentHashMap.putIfAbsent 去重闸门，
+        //   抢到的线程立刻用已有折线算距离（距离附着计算，transit 模式用 around 返回的站点距离）。
         // category（分类名）经 DictUtils 翻译成 types 编码；查不到为 null → 纯 keyword 模糊搜
-        // 每个 around 调用后 sleep 限速：免费版单 key 3 QPS，多 key 轮询 + 间隔 400ms 避免突发超限(10021)
-        String types = DictUtils.getValue(DictUtils.TYPE_POI_CATEGORY, query.getCategory());
-        Map<String, PoiCandidate> candidates = new LinkedHashMap<>();
-        for (Point sample : samples) {
-            collectAround(sample, query.getKeyword(), types, radius, candidates);
-            sleepBeforeNext();
-        }
-
-        // ④.2 仅当全程没搜到任何候选时，用 retry 半径整体补搜一轮（避免每个采样点都重试导致 QPS 翻倍超限）
-        if (candidates.isEmpty()) {
-            for (Point sample : samples) {
-                collectAround(sample, query.getKeyword(), types,
-                        alongProperties.searchRadiusRetryMeters(), candidates);
-                sleepBeforeNext();
-            }
-        }
-
-        // ⑤ 算每个候选"到路线的距离"：transit 用 around 返回的"到站点距离"，其他用 DetourCalculator 算折线距离
         boolean isTransit = "transit".equals(mode);
-        if (!isTransit) {
-            for (PoiCandidate c : candidates.values()) {
-                c.setDistanceToRouteMeters(DetourCalculator.minDistanceMeters(parsePoint(c.getLocation()), route));
-            }
+        String types = DictUtils.getValue(DictUtils.TYPE_POI_CATEGORY, query.getCategory());
+        Map<String, PoiCandidate> candidates = new ConcurrentHashMap<>();
+        // 采集失败的采样点（重试后仍失败），最后合并到 warnings 提示用户
+        List<String> collectFailures = new ArrayList<>();
+        collectFailures.addAll(collectAll(samples, query.getKeyword(), types, radius, route, isTransit, candidates));
+
+        // ④.2 仅当全程没搜到任何候选时，用 retry 半径整体补搜一轮
+        if (candidates.isEmpty()) {
+            collectFailures.addAll(collectAll(samples, query.getKeyword(), types,
+                    alongProperties.searchRadiusRetryMeters(), route, isTransit, candidates));
         }
-        // transit 模式：distanceToStopMeters 已在 collectAround 里从 poi.distance 存好
 
         // ⑥ 硬过滤：transit 不过滤（around 已按 radius 限定范围），其他按"到折线距离"过滤
         List<PoiCandidate> filtered = candidates.values().stream()
@@ -122,6 +119,13 @@ public class AlongServiceImpl implements AlongService {
                         : Double.compare(a.getDistanceToRouteMeters(), b.getDistanceToRouteMeters()))
                 .toList();
         List<PoiCandidate> topList = topN > 0 ? sorted.stream().limit(topN).toList() : sorted;
+
+        // 把采集失败的采样点（限流重试后仍失败）转成 warning，追加到 warnings
+        if (!collectFailures.isEmpty()) {
+            warnings.add(new AlongResponse.WarningItem(
+                    "部分采样点搜索受限", "提示",
+                    collectFailures.size() + " 个采样点搜索失败，结果可能不全"));
+        }
 
         return buildResponse(query, mode, topList, categoryCounts, warnings);
     }
@@ -282,18 +286,95 @@ public class AlongServiceImpl implements AlongService {
         }
     }
 
-    /** ④ 单个采样点周边搜，结果按 id 并入候选 map（去重）；types 为 null 时不加分类过滤 */
+    /**
+     * 并发采集所有采样点：提交到共享的 collectExecutor（3 线程），打满免费版 3 QPS。
+     * 每个任务执行前 sleep 节流（COLLECT_THROTTLE_MS），把单 key 压到 ~2.8 QPS。
+     * 等所有任务完成后才返回（用 CountDownLatch 同步，不 shutdown 共享池）。
+     */
+    /**
+     * 并发采集所有采样点：提交到共享的 collectExecutor（3 线程），打满免费版 3 QPS。
+     * 每个任务执行前 sleep 节流（COLLECT_THROTTLE_MS），把单 key 压到 ~2.8 QPS。
+     * 等所有任务完成后才返回（用 CountDownLatch 同步，不 shutdown 共享池）。
+     *
+     * <p>失败兜底：某个采样点抛异常（如限流 10021）→ sleep 300ms 重试一次 →
+     * 还失败就记到 failures（不拖累其他采样点，也不静默丢失）。
+     *
+     * @return 失败采样点的错误信息列表（空 = 全部成功）
+     */
+    private List<String> collectAll(List<Point> samples, String keyword, String types, int radius,
+                                    List<Point> route, boolean isTransit,
+                                    Map<String, PoiCandidate> candidates) {
+        // 线程安全的失败记录队列
+        java.util.Queue<String> failures = new java.util.concurrent.ConcurrentLinkedQueue<>();
+        CountDownLatch latch = new CountDownLatch(samples.size());
+        for (Point sample : samples) {
+            collectExecutor.submit(() -> {
+                try {
+                    try {
+                        collectAround(sample, keyword, types, radius, route, isTransit, candidates);
+                    } catch (Exception e) {
+                        // 第一次失败：sleep 300ms 让限流恢复，重试一次
+                        try {
+                            Thread.sleep(300);
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                            failures.add("采样点采集被中断");
+                            return;
+                        }
+                        try {
+                            collectAround(sample, keyword, types, radius, route, isTransit, candidates);
+                        } catch (Exception e2) {
+                            // 重试还失败：记下来，不抛出（避免静默丢失，也不拖累整体）
+                            failures.add("采样点" + sample.longitude() + "," + sample.latitude()
+                                    + " 采集失败：" + e2.getMessage());
+                        }
+                    }
+                } finally {
+                    latch.countDown();
+                }
+            });
+        }
+        try {
+            // 等所有采集任务完成；超时兜底 60s
+            if (!latch.await(60, TimeUnit.SECONDS)) {
+                throw BizException.upstream("采集超时，请稍后重试");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw BizException.upstream("采集被中断，请稍后重试");
+        }
+        return new ArrayList<>(failures);
+    }
+
+    /**
+     * ④ 单个采样点周边搜。
+     *
+     * <p>去重前置：每个 POI 过 {@code candidates.putIfAbsent} 闸门——
+     * 只有第一个搜到该 POI 的线程才"抢到"（返回 null），并立刻附着计算距离；
+     * 重复 POI（别的采样点已处理）直接丢弃，绝不重复算距离。
+     *
+     * @param route    折线（驾车/骑行/步行用，transit 为 null）
+     * @param isTransit 是否公交模式（true 时距离用 around 返回的站点距离，不算折线）
+     */
     private void collectAround(Point sample, String keyword, String types, int radius,
+                               List<Point> route, boolean isTransit,
                                Map<String, PoiCandidate> candidates) {
+        // 每线程发请求前节流，避免单 key 超过 3 QPS
+        try {
+            Thread.sleep(COLLECT_THROTTLE_MS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
+        }
+
         String location = toAmapLocation(sample);
         AmapV5PoiResponse resp = amapClient.around(
                 location, keyword, radius, types, SHOW_FIELDS_BUSINESS);
         if (isFailure(resp)) {
-            // 高德调用失败（key 错/限流）→ 外部故障，不能当成"这个采样点没店"
+            // 高德调用失败（key 错/限流）→ 外部故障
             throw BizException.upstream("地图服务暂时不可用");
         }
         if (resp.getPois() == null) {
-            // status=1 但 pois 空：这个采样点半径内真没店 → 正常情况，跳过即可
             return;
         }
         for (AmapV5PoiResponse.Poi p : resp.getPois()) {
@@ -316,7 +397,14 @@ public class AlongServiceImpl implements AlongService {
                 } catch (NumberFormatException ignored) {
                 }
             }
-            candidates.putIfAbsent(p.getId(), c);
+            // 去重闸门：抢到（putIfAbsent 返回 null）才算距离、入 map；
+            // 没抢到（已存在）直接丢弃，不重复算距离
+            if (candidates.putIfAbsent(p.getId(), c) == null) {
+                if (!isTransit) {
+                    c.setDistanceToRouteMeters(
+                            DetourCalculator.minDistanceMeters(parsePoint(c.getLocation()), route));
+                }
+            }
         }
     }
 
@@ -376,18 +464,5 @@ public class AlongServiceImpl implements AlongService {
 
     private static boolean isFailure(AmapV5TransitResponse resp) {
         return resp == null || !"1".equals(resp.getStatus());
-    }
-
-    /**
-     * around 调用之间限速：免费版单 key 3 QPS，多 key 轮询 + 每次间隔 200ms，
-     * 把突发请求摊到几秒内，避免触发 10021 QPS 超限。
-     * 被中断时提前结束等待（不继续 sleep），向上恢复中断状态。
-     */
-    private static void sleepBeforeNext() {
-        try {
-            Thread.sleep(200);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
     }
 }
