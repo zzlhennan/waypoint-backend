@@ -40,7 +40,7 @@
 | 服务类型 | Web 服务 API（申请 key 时服务平台必须选「Web 服务」） |
 | 调用方式 | HTTP GET，返回 JSON |
 | HTTP 客户端 | Feign（OpenFeign，声明式，已拍板） |
-| 调用模式 | MVP 串行调用，接受 5-10s 响应，不提前上并发 |
+| 调用模式 | 多 key 轮询 + 3 并发采集 + 每线程发请求前 sleep 150ms（v3 已实现 |
 | 接口版本 | 主体 **v5 2.0**；联想类 **v3**（inputtips / district） |
 
 ---
@@ -60,7 +60,7 @@
 
 > **多 key 轮询（QPS 规避）**：免费版单 key 限 3 QPS，一次 `/along` 会连发十几次请求，容易触发 10021 限流。
 > 因此 `amap.keys` 是**列表**，`AmapKeyInterceptor` 用 `AtomicInteger` 取模轮询分散压力；
-> 同时每个 around 调用后 `sleep 200ms`（见 `AlongServiceImpl.sleepBeforeNext`）把突发请求摊到几秒内。
+> v3 已改为 **3 并发采集 + 每线程发请求前 sleep 150ms**（见 `08-优化迭代v3.md`）。
 
 > **调用时 key 如何注入**：Java 方法签名里**不带 key**，由 `AmapKeyInterceptor`（Feign `RequestInterceptor`）统一在每个请求 URL 后追加 `?key=...`。
 > 该拦截器通过 `AmapFeignConfig` **以 per-client 方式绑定到 AmapClient**（`@FeignClient(configuration=...)`），

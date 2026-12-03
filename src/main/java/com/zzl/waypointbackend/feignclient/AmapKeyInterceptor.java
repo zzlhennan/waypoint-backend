@@ -23,11 +23,18 @@ public class AmapKeyInterceptor implements RequestInterceptor {
     private final AtomicInteger counter = new AtomicInteger(0);
 
     public AmapKeyInterceptor(AmapProperties amapProperties) {
-        this.keys = amapProperties.keys();
+        // 过滤掉空字符串 key（槽位没配时不会轮询到空 key 导致高德报错）
+        this.keys = amapProperties.keys().stream()
+                .filter(k -> k != null && !k.isBlank())
+                .toList();
     }
 
     @Override
     public void apply(RequestTemplate template) {
+        if (keys.isEmpty()) {
+            // 没配任何有效 key：不拼 key 参数，让高德自己报"缺少 key"，便于排查
+            return;
+        }
         int idx = Math.floorMod(counter.getAndIncrement(), keys.size());
         template.query("key", keys.get(idx));
     }

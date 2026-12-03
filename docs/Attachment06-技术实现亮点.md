@@ -23,18 +23,18 @@ amap:
 ```java
 private final AtomicInteger counter = new AtomicInteger(0);
 
-// 每次请求拿一个 key，分散到 3 个 key 上
+// 每次请求拿一个 key，分散到配置的多个 key 上
 String key = keys.get(Math.abs(counter.getAndIncrement() % keys.size()));
 template.header("key", key);
 ```
 
-**效果**：3 个 key × 各 1 QPS = 3 QPS 总配额，打满不超限。
+**效果**：N 个 key × 各 3 QPS = 3N QPS 总配额，key 越多越不容易被限流。
 
 ### ⚠️ 光轮询不够：为什么还必须加 sleep 150ms
 
 **关键认知**：key 轮询解决的是"key 之间的分配"，但**挡不住单 key 的瞬时突发**。
 
-推演一下（3 线程并发 + 3 key 轮询）：
+推演一下（3 线程并发 + 多 key 轮询）：
 
 ```
 某一秒内：
@@ -50,7 +50,7 @@ template.header("key", key);
 
 **所以必须主动给每个线程加节流**（见第 5 节 `COLLECT_THROTTLE_MS=150`）：
 - 单线程间隔 = 150ms(sleep) + 200ms(网络) ≈ 350ms → 每秒 ~2.8 次
-- 3 个 key 轮询，每个 key 分到 ~0.9 QPS，**稳稳低于 3 QPS 上限**
+- 多 key 轮询，每个 key 分到的请求更少，**远低于 3 QPS 上限**
 
 **一句话**：轮询是"分发"，sleep 是"降速"——两个一起才能既打满吞吐又不超限。光分发不降速，瞬时突发照样顶到上限。
 

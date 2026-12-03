@@ -279,7 +279,6 @@ async function doSearch() {
   const btn = document.getElementById('searchBtn');
   btn.disabled = true;
   btn.textContent = '搜索中...';
-  document.getElementById('loadingHint').textContent = '⏳ 预计 5-10 秒（后端串行调高德）';
   document.getElementById('resultTitle').style.display = 'none';
   document.getElementById('result').innerHTML = '<div id="loading">⏳ 正在沿途找店...</div>';
 

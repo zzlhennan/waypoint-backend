@@ -74,7 +74,7 @@ src/main/java/com/zzl/waypointbackend/
 - 数据传输：入参 / 内部用 `dto`，返回给调用方用 `vo`
 - 业务错误抛 `BizException`，配合全局异常处理返回统一错误结构（400/404/502）
 - 候选 POI 必须按 id **去重**（采样圈重叠会重复）；`distanceToRouteMeters` 由 DetourCalculator 自算（≠高德 distance）；欧氏近似须先做**经纬度→米换算**（含 cos纬度）
-- ~~MVP 串行调高德，接受 5-10s，不提前上并发~~：v3 已授权 3 并发采集（见 08 文档），带主动节流 sleep 150ms 卡单 key 3 QPS 限内
+- 3 并发采集 + 去重前置（putIfAbsent）+ 距离附着计算；每线程发请求前 sleep 150ms
 
 ## 6. 开工前必读（先读后写）
 
@@ -93,6 +93,7 @@ src/main/java/com/zzl/waypointbackend/
 > 详细进度看 git log（一个功能一个 commit），本节**只维护"下一步"指针，不堆历史快照**。
 
 **MVP 已交付（2026-11）**：主干端到端通 + 收尾三件套（category/DictUtils/strategy 透传、edge case 400/404/502 全绿、README）+ QPS 优化（多 key 轮询 + sleep 200ms + 采样间隔 1000）。
+**优化迭代 v3 已交付（2026-11）**：同名歧义父级市名（`adcode_to_city`）、bustimetag warnings 透传、3 并发采集+去重前置+距离附着（每线程发请求前 sleep 150ms 卡 QPS）。
 **前端已交付（2026-11）**：`src/main/resources/static/index.html` 单文件页面（访问 `http://localhost:22830/`）。
 **包结构已重构（2026-11）**：按业务域垂直分包（along/、category/），横切归 common/（dto/Point、exception/），字典归 utils/dict/。
 **前端迭代 v1 已交付（2026-11）**：
@@ -105,7 +106,7 @@ src/main/java/com/zzl/waypointbackend/
 
 **优化迭代 v2 已交付（2026-11）**：level 中文化（DictUtils level_label）、地名 district 拼接、公交方式 transit（站点采样）+ 出发时间（仅公交生效）。
 
-**下一期（待启动）**：按 `docs/08-优化迭代v3.md` 实现 3 项优化（同名歧义父级市名 `adcode_to_city` 映射、bustimetag warnings 透传、并发采集+去重前置+距离附着）。
+**下一期（待启动）**：等开发者本人继续用几天，收集反馈再迭代；或启动 Flutter 移动端。
 
 整体路线（顺序固定；每一步都先走第 3 节讨论流程，我说开始才写）：
 1. ~~`AmapProperties` / `AlongProperties`（读配置 + fail-fast）~~ ✅
@@ -130,6 +131,6 @@ src/main/java/com/zzl/waypointbackend/
 - v5 城市入参是 **`region`/`city_limit`**（≠v3 `city`/`citylimit`，旧名兼容但用官方名）
 - **分类参数用 `category=冷饮`（传名字）**，后端 `DictUtils.getValue()` 翻译成 types 编码；不要让前端/用户传裸编码
 - 咖啡厅 types 编码是 **`050500`**（不是 `050300`，那是快餐厅），完整编码表见 Attachment02 xlsx
-- **QPS 限流（免费版单 key 3 QPS）**：多 key 轮询（`amap.keys` 列表）+ 每个 around 后 `sleep 200ms`；采样间隔已调到 1000m 减少请求数
+- **QPS 限流（免费版单 key 3 QPS）**：多 key 轮询（`amap.keys` 列表）+ 3 并发采集 + 每线程发请求前 `sleep 150ms`；采样间隔 1000m 减少请求数
 - **报错分类**：高德 `status!=1`（key错/限流）→ 502；`status=1` 但 `pois空` → 400（地名查不到）；全程候选空 → 404
 - Windows 控制台中文乱码是 GBK 显示问题，文件本身 UTF-8 正常，不用改文件
