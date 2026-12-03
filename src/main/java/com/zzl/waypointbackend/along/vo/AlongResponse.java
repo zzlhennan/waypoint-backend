@@ -31,6 +31,12 @@ public class AlongResponse {
      */
     private List<WarningItem> warnings;
 
+    /**
+     * 静态图地址（后端代理接口）。前端 &lt;img src&gt; 直接渲染。
+     * key 不暴露（高德 URL 在后端拼）。
+     */
+    private String staticMapImageUrl;
+
     @Data
     public static class Query {
         private String city;

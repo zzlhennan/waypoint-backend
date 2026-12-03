@@ -155,6 +155,7 @@ function ratingOf(meters) {
 // ── 全局状态：后端返回的全集，前端本地过滤 + 分页 ──
 let ALL_RESULTS = [];        // 后端返回的全部候选（不受 topN 限制）
 let ALL_WARNINGS = [];        // 公交运营警告（仅 transit 模式可能有）
+let ALL_STATIC_MAP_URL = '';   // 静态图地址（后端代理接口）
 let cachedCategories = null; // tab 缓存：响应 categories 为 null 时用旧缓存
 let currentCategory = '全部'; // 当前选中分类（label）
 let pendingCategory = null;   // 从 localStorage 读到、等 tab 渲染后高亮
@@ -291,6 +292,8 @@ async function doSearch() {
       ALL_RESULTS = data.result || [];
       // 存公交运营警告（仅 transit 模式可能有）
       ALL_WARNINGS = data.warnings || [];
+      // 存静态图地址
+      ALL_STATIC_MAP_URL = data.staticMapImageUrl || '';
       // categories 非 null → 更新 tab 缓存 + 渲染
       if (data.categories) {
         cachedCategories = data.categories;
@@ -341,6 +344,18 @@ function renderResult(list) {
       wBox.appendChild(line);
     }
     box.appendChild(wBox);
+  }
+
+  // 静态图：结果顶部渲染路线示意图
+  if (ALL_STATIC_MAP_URL) {
+    const imgBox = document.createElement('div');
+    imgBox.style.cssText = 'margin-bottom:12px;text-align:center';
+    const img = document.createElement('img');
+    img.src = ALL_STATIC_MAP_URL;
+    img.alt = '路线示意图';
+    img.style.cssText = 'max-width:100%;border-radius:8px;border:1px solid #eee';
+    imgBox.appendChild(img);
+    box.appendChild(imgBox);
   }
 
   for (const p of list) {

@@ -106,7 +106,7 @@ src/main/java/com/zzl/waypointbackend/
 
 **优化迭代 v2 已交付（2026-11）**：level 中文化（DictUtils level_label）、地名 district 拼接、公交方式 transit（站点采样）+ 出发时间（仅公交生效）。
 
-**下一期（待启动）**：等开发者本人继续用几天，收集反馈再迭代；或启动 Flutter 移动端。
+**下一期（待启动）**：按 `docs/09-需求文档v2.md` 做对外发布版（Phase 1：新手引导/错误文案友好化/加载动画/路线静态图/版本号 → v1.4）。
 
 整体路线（顺序固定；每一步都先走第 3 节讨论流程，我说开始才写）：
 1. ~~`AmapProperties` / `AlongProperties`（读配置 + fail-fast）~~ ✅

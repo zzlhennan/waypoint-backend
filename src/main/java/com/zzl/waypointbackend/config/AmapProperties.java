@@ -19,6 +19,7 @@ import java.util.List;
 public record AmapProperties(
         @NotEmpty(message = "amap.keys 至少配置一个 key")
         List<@NotBlank(message = "amap.key 元素不能为空白") String> keys,
-        @NotBlank String baseUrl
+        @NotBlank String baseUrl,
+        @NotBlank(message = "amap.static-map-key 不能为空白") String staticMapKey
 ) {
 }

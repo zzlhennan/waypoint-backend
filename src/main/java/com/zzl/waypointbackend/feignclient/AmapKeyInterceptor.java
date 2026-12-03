@@ -31,6 +31,11 @@ public class AmapKeyInterceptor implements RequestInterceptor {
 
     @Override
     public void apply(RequestTemplate template) {
+        // 静态图用独立 key（调用方显式传），不参与多 key 轮询，跳过自动注入
+        String url = template.url();
+        if (url != null && url.contains("/v3/staticmap")) {
+            return;
+        }
         if (keys.isEmpty()) {
             // 没配任何有效 key：不拼 key 参数，让高德自己报"缺少 key"，便于排查
             return;

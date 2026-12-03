@@ -101,4 +101,23 @@ public interface AmapClient {
                              @RequestParam("radius") Integer radius,
                              @RequestParam(value = "types", required = false) String types,
                              @RequestParam("show_fields") String showFields);
+
+    /**
+     * 静态地图 v3：返回 PNG 二进制流。
+     *
+     * <p>key 由调用方显式传（独立 static-map-key，不参与多 key 轮询）。
+     * AmapKeyInterceptor 对该路径跳过自动注入（见拦截器判断）。
+     *
+     * @param markers 起终点标记串（如 "mid,0x0000FF,A:112.98,28.19|mid,0xFF0000,B:..."）
+     * @param paths   主路线折线串（如 "5,0x0000FF,1,,:112.98,28.19;..."），可空
+     * @param labels  POI 店名标签串，可空
+     * @param key     独立静态图 key
+     */
+    @GetMapping("/v3/staticmap")
+    byte[] staticmap(@RequestParam("size") String size,
+                     @RequestParam("scale") String scale,
+                     @RequestParam(value = "markers", required = false) String markers,
+                     @RequestParam(value = "paths", required = false) String paths,
+                     @RequestParam(value = "labels", required = false) String labels,
+                     @RequestParam("key") String key);
 }

@@ -4,10 +4,14 @@ import com.zzl.waypointbackend.along.dto.AlongQuery;
 import com.zzl.waypointbackend.along.dto.PoiCandidate;
 import com.zzl.waypointbackend.common.dto.Point;
 import com.zzl.waypointbackend.along.service.AlongService;
+import com.zzl.waypointbackend.along.service.StaticMapCache;
+import com.zzl.waypointbackend.along.service.StaticMapCache.StaticMapData;
+import com.zzl.waypointbackend.along.service.StaticMapCache.StaticMapData.PoiOnMap;
 import com.zzl.waypointbackend.along.vo.AlongResponse;
 import com.zzl.waypointbackend.along.vo.PoiItem;
 import com.zzl.waypointbackend.common.exception.BizException;
 import com.zzl.waypointbackend.config.AlongProperties;
+import com.zzl.waypointbackend.config.AmapProperties;
 import com.zzl.waypointbackend.feignclient.AmapClient;
 import com.zzl.waypointbackend.feignclient.dto.AmapV5PoiResponse;
 import com.zzl.waypointbackend.feignclient.dto.AmapV5RouteResponse;
@@ -15,6 +19,10 @@ import com.zzl.waypointbackend.feignclient.dto.AmapV5TransitResponse;
 import com.zzl.waypointbackend.utils.DetourCalculator;
 import com.zzl.waypointbackend.utils.dict.DictUtils;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -42,6 +50,8 @@ public class AlongServiceImpl implements AlongService {
     private final AmapClient amapClient;
     private final AlongProperties alongProperties;
     private final ExecutorService collectExecutor;
+    private final StaticMapCache staticMapCache;
+    private final AmapProperties amapProperties;
 
     @Override
     public AlongResponse along(AlongQuery query) {
@@ -127,7 +137,79 @@ public class AlongServiceImpl implements AlongService {
                     collectFailures.size() + " 个采样点搜索失败，结果可能不全"));
         }
 
-        return buildResponse(query, mode, topList, categoryCounts, warnings);
+        // 收集静态图数据（polyline 抽稀 + 起终点 + Top 8 POI），缓存并生成 URL
+        // 公交模式 route=null，用站点列表 samples 连折线
+        String staticMapUrl = buildStaticMapUrl(route != null ? route : samples,
+                start, end, topList, isTransit);
+
+        return buildResponse(query, mode, topList, categoryCounts, warnings, staticMapUrl);
+    }
+
+    /**
+     * 收集静态图所需坐标，存缓存，返回代理接口 URL。
+     * 非 transit：route 是真实折线，点多需抽稀（最多约 50 点）防 URL 超长；
+     * transit：传进来的是公交站点（本来就稀），全量拼接不抽稀。
+     */
+    private String buildStaticMapUrl(List<Point> route, Point start, Point end,
+                                     List<PoiCandidate> topList, boolean isTransit) {
+        String polyline = "";
+        if (route != null && route.size() >= 2) {
+            // 公交站点全量；其他模式每 N 个取 1 个（最多约 50 点）
+            int step = isTransit ? 1 : Math.max(1, route.size() / 50);
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < route.size(); i += step) {
+                if (sb.length() > 0) sb.append(';');
+                Point p = route.get(i);
+                sb.append(p.longitude()).append(',').append(p.latitude());
+            }
+            polyline = sb.toString();
+        }
+        // Top 8 POI
+        List<PoiOnMap> pois = topList.stream()
+                .limit(8)
+                .map(c -> new PoiOnMap(c.getName(), c.getLocation()))
+                .toList();
+
+        StaticMapData data = new StaticMapData(
+                polyline,
+                toAmapLocation(start),
+                toAmapLocation(end),
+                pois);
+        String token = staticMapCache.put(data);
+        return "/along/staticmap?token=" + token;
+    }
+
+    /**
+     * 静态图代理实现：取缓存 → 拼高德 URL（带 key）→ 请求高德 PNG → 返回二进制。
+     */
+    @Override
+    public ResponseEntity<byte[]> staticmap(String token) {
+        StaticMapData data = staticMapCache.take(token);
+        if (data == null) {
+            throw BizException.notFound("静态图已过期，请重新搜索");
+        }
+
+        // markers：起终点 A 蓝、B 红 + Top POI 橙色数字标（1-8，对号入座旁边列表）
+        StringBuilder markers = new StringBuilder("mid,0x0000FF,A:" + data.startPoint())
+                .append("|mid,0xFF0000,B:").append(data.endPoint());
+        List<PoiOnMap> pois = data.pois();
+        if (pois != null && !pois.isEmpty()) {
+            for (int i = 0; i < pois.size(); i++) {
+                markers.append("|mid,0xFF8800,").append(i + 1).append(':')
+                       .append(pois.get(i).location());
+            }
+        }
+        // 主路线 paths（蓝色 5px）
+        String paths = (data.polyline() != null && !data.polyline().isBlank())
+                ? "5,0x0000FF,1,,:" + data.polyline() : null;
+
+        byte[] png = amapClient.staticmap("750*300", "1", markers.toString(), paths, null,
+                amapProperties.staticMapKey());
+
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_TYPE, MediaType.IMAGE_PNG_VALUE)
+                .cacheControl(CacheControl.noStore())
+                .body(png);
     }
 
     /**
@@ -228,13 +310,14 @@ public class AlongServiceImpl implements AlongService {
             for (AmapV5TransitResponse.Segment seg : transit.getSegments()) {
                 if (seg.getBus() == null || seg.getBus().getBuslines() == null) continue;
                 for (AmapV5TransitResponse.BusLine line : seg.getBus().getBuslines()) {
+                    // 按乘车顺序：上车站 → 途经站 → 下车站（否则地图折线会来回穿插）
                     addStop(stopMap, line.getDeparture_stop());
-                    addStop(stopMap, line.getArrival_stop());
                     if (line.getVia_stops() != null) {
                         for (AmapV5TransitResponse.Stop via : line.getVia_stops()) {
                             addStop(stopMap, via);
                         }
                     }
+                    addStop(stopMap, line.getArrival_stop());
                     collectWarning(warningMap, line);
                 }
             }
@@ -410,7 +493,8 @@ public class AlongServiceImpl implements AlongService {
 
     private AlongResponse buildResponse(AlongQuery query, String mode, List<PoiCandidate> candidates,
                                         List<AlongResponse.CategoryCount> categoryCounts,
-                                        List<AlongResponse.WarningItem> warnings) {
+                                        List<AlongResponse.WarningItem> warnings,
+                                        String staticMapImageUrl) {
         AlongResponse resp = new AlongResponse();
         AlongResponse.Query q = new AlongResponse.Query();
         q.setCity(query.getCity());
@@ -439,6 +523,7 @@ public class AlongServiceImpl implements AlongService {
         resp.setResult(items);
         resp.setCategories(categoryCounts);
         resp.setWarnings(warnings);
+        resp.setStaticMapImageUrl(staticMapImageUrl);
         return resp;
     }
 

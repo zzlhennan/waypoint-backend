@@ -22,6 +22,8 @@ amap:
     - ${AMAP_KEY_5:}
     - ${AMAP_KEY_6:}
   base-url: https://restapi.amap.com
+  # 静态图专用 key（不参与多 key 轮询，独立配额）
+  static-map-key: ${AMAP_STATIC_MAP_KEY:}
 
 # ===== 沿途业务参数（PRD v1.3 第 7 节，勿硬编码到 Java）=====
 along:
